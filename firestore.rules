@@ -1,1 +1,175 @@
+rules_version = '2';
 
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return signedIn() && request.auth.token.email is string
+        ? request.auth.token.email
+        : '';
+    }
+
+    function isAdmin() {
+      return userEmail().matches('.*@baexpress\\.co\\.uk$');
+    }
+
+    function isOwnerByEmail() {
+      return signedIn()
+        && resource.data.email is string
+        && resource.data.email == userEmail();
+    }
+
+    function validDriverCreate() {
+      return request.resource.data.keys().hasOnly([
+        'personalInfo',
+        'rtw',
+        'dvla',
+        'fullName',
+        'email',
+        'phone',
+        'role',
+        'proposedRole',
+        'deliveryExperience',
+        'checklistDocs',
+        'prescreenFlags',
+        'applicationDeclaration',
+        'signature',
+        'currentStatus',
+        'source',
+        'createdAt',
+        'updatedAt',
+        'statusUpdatedAt'
+      ])
+      && request.resource.data.personalInfo is map
+      && request.resource.data.rtw is map
+      && request.resource.data.dvla is map
+      && request.resource.data.fullName is string
+      && request.resource.data.email is string
+      && request.resource.data.phone is string
+      && request.resource.data.personalInfo.fullName == request.resource.data.fullName
+      && request.resource.data.personalInfo.email == request.resource.data.email
+      && request.resource.data.personalInfo.phone == request.resource.data.phone
+      // Apply flow lands in PENDING_SIGNATURE (DocuSign e-signature by email).
+      // PRE_REGISTERED kept for backward compatibility.
+      && request.resource.data.currentStatus in ['PENDING_SIGNATURE', 'PRE_REGISTERED']
+      && request.resource.data.source == 'apply_page';
+    }
+
+    function onlyChecklistDriverUpdate() {
+      return signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'checklistChecks',
+          'updatedAt'
+        ])
+        && request.resource.data.checklistChecks is list;
+    }
+
+    function onlyLegacyChecklistUpdate() {
+      return signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'checks',
+          'updatedAt'
+        ])
+        && request.resource.data.checks is list;
+    }
+
+    match /drivers/{driverId} {
+      allow create: if validDriverCreate();
+      allow get: if isAdmin() || isOwnerByEmail();
+      allow list: if isAdmin() || signedIn();
+      allow update: if isAdmin() || onlyChecklistDriverUpdate();
+      allow delete: if isAdmin();
+
+      match /auditLog/{entryId} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    match /firstAccessCodes/{emailKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.email == userEmail()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'consumedAt',
+            'uid'
+          ])
+        );
+    }
+
+    match /workspaces/{workspaceId}/vendors/{vendorId} {
+      allow read: if signedIn();
+      allow update: if isAdmin() || onlyLegacyChecklistUpdate();
+      allow create, delete: if isAdmin();
+
+      match /auditLog/{entryId} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    match /stateTransitions/{transitionId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /applications/{applicationId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /documents/{documentId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /candidate_notifications/{notificationId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /emailsSent/{emailId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /dhlSubmissions/{submissionId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Candidate knowledge assessments. The {token} doc id is an unguessable
+    // capability granting a single candidate access to their own test — no login.
+    // Candidates may only advance their own progress; the score and questions are
+    // never candidate-writable. Admins manage release/reset and scoring.
+    function onlyCandidateAssessmentUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'answers',
+          'currentIndex',
+          'status',
+          'startedAt',
+          'completedAt',
+          'updatedAt'
+        ])
+        // a finished assessment is locked — no further candidate edits
+        && resource.data.status != 'completed'
+        && request.resource.data.status in ['released', 'in_progress', 'completed']
+        // completing requires every released question to be answered
+        && (
+          request.resource.data.status != 'completed'
+          || request.resource.data.answers.size() == resource.data.totalQuestions
+        );
+    }
+
+    match /assessments/{token} {
+      allow get: if true;                 // capability via unguessable token
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || onlyCandidateAssessmentUpdate();
+    }
+  }
+}

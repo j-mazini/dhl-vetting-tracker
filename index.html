@@ -1521,6 +1521,90 @@
     .iv-info { margin-top: 12px; padding: 12px 14px; background: rgba(46,65,86,.03); border: 1px solid var(--line); border-radius: 12px; font-size: 12px; color: var(--muted); line-height: 1.65; }
     .iv-info strong { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 1.3px; color: var(--text-soft); font-weight: 800; margin-bottom: 5px; }
 
+    .case-interview-block {
+        margin: 18px 0;
+        background: rgba(255,255,255,.74);
+        border: 1px solid rgba(17,24,39,.1);
+        border-radius: 22px;
+        padding: 18px;
+        box-shadow: 0 14px 40px rgba(17,24,39,.06);
+    }
+
+    .case-interview-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 14px;
+    }
+
+    .case-interview-kicker {
+        color: var(--ba-red);
+        font-size: 10px;
+        font-weight: 900;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+    }
+
+    .case-interview-head h2 {
+        margin: 3px 0 2px;
+        color: var(--ba-navy-deep);
+        font-size: 23px;
+        font-weight: 900;
+        letter-spacing: -.04em;
+    }
+
+    .case-interview-head p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12.5px;
+        line-height: 1.5;
+    }
+
+    .case-interview-score {
+        display: flex;
+        align-items: flex-end;
+        flex-direction: column;
+        gap: 5px;
+        flex-shrink: 0;
+        text-align: right;
+    }
+
+    .case-interview-score span {
+        color: var(--ba-navy-deep);
+        font-size: 34px;
+        font-weight: 900;
+        line-height: 1;
+        letter-spacing: -.05em;
+    }
+
+    .case-interview-score small {
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0;
+    }
+
+    .case-interview-score b {
+        border-radius: 999px;
+        font-size: 9px;
+        font-weight: 900;
+        letter-spacing: .08em;
+        padding: 4px 9px;
+        text-transform: uppercase;
+    }
+
+    .case-interview-score b.dec-none { background: rgba(46,65,86,.04); border: 1px solid var(--line); color: var(--muted); }
+    .case-interview-score b.dec-hire { background: var(--green-dim); border: 1px solid rgba(24,154,85,.35); color: var(--green); }
+    .case-interview-score b.dec-cond { background: var(--amber-dim); border: 1px solid rgba(196,125,16,.35); color: var(--amber); }
+    .case-interview-score b.dec-second { background: rgba(46,65,86,.06); border: 1px solid rgba(46,65,86,.25); color: var(--ba-navy); }
+    .case-interview-score b.dec-decline { background: var(--red-dim); border: 1px solid rgba(191,29,35,.35); color: var(--ba-red-deep); }
+
+    @media (max-width: 720px) {
+        .case-interview-head { flex-direction: column; }
+        .case-interview-score { align-items: flex-start; text-align: left; }
+    }
+
     .hint {
         font-size: 12px;
         color: var(--muted);
@@ -2007,6 +2091,8 @@
         </div>
 
         <div class="audit-panel" id="auditPanel"></div>
+
+        <div id="caseInterviewPanel"></div>
 
         <div class="golden-rule">
             <div class="icon">⚖️</div>
@@ -2644,6 +2730,27 @@ function fmtDate(iso) {
     return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function ageFromDob(dob) {
+    if (!dob) return null;
+    const birth = /^\d{4}-\d{2}-\d{2}$/.test(dob)
+        ? new Date(+dob.slice(0, 4), +dob.slice(5, 7) - 1, +dob.slice(8, 10))
+        : new Date(dob);
+    if (Number.isNaN(birth.getTime())) return null;
+    const today = new Date();
+    let age = today.getFullYear() - birth.getFullYear();
+    const monthDiff = today.getMonth() - birth.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) age -= 1;
+    return age;
+}
+
+function ageVerification(dob) {
+    const age = ageFromDob(dob);
+    if (age === null) return { age: null, code: '', label: '' };
+    if (age < 18) return { age, code: 'REJECTED', label: 'Rejected - under 18' };
+    if (age < 25) return { age, code: 'PENDING_INSURER', label: 'Pending - verify with insurer (18-24)' };
+    return { age, code: 'AUTO_CONFIRMED', label: 'Auto-confirmed (25+)' };
+}
+
 function esc(s) {
     return String(s).replace(/[&<>"']/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -2862,6 +2969,14 @@ function saveVendorEdit() {
     v.dob = document.getElementById('fDob').value || '';
     v.address = document.getElementById('fAddress').value.trim();
     v.owner = document.getElementById('fOwner').value.trim();
+    const ageCheck = ageVerification(v.dob);
+    if (!v.itemData) v.itemData = {};
+    const beforeAgeVerification = v.itemData.ageVerification ? v.itemData.ageVerification.label : '';
+    v.itemData.ageVerification = ageCheck;
+    if (ageCheck.code === 'REJECTED' && v.status !== 'rejected') {
+        v.status = 'rejected';
+        v.decisionAt = Date.now();
+    }
 
     // Step 1 mirrors the form — tick anything now provided (never untick manual progress)
     const step1 = [true, !!v.depot, !!v.role, !!v.startDate, !!v.employment, !!v.nationality, !!v.owner, true];
@@ -2875,6 +2990,7 @@ function saveVendorEdit() {
         { field: 'Employment status', before: before.employment, after: v.employment },
         { field: 'Nationality', before: before.nationality, after: v.nationality },
         { field: 'Date of birth', before: before.dob, after: v.dob },
+        { field: 'Age verification', before: beforeAgeVerification, after: ageCheck.label },
         { field: 'Current address', before: before.address, after: v.address },
         { field: 'Case owner', before: before.owner, after: v.owner }
     ]);
@@ -2892,6 +3008,9 @@ function addVendor() {
         return;
     }
 
+    const dob = document.getElementById('fDob').value || '';
+    const ageCheck = ageVerification(dob);
+    const now = Date.now();
     const v = {
         id: 'v' + Date.now() + Math.random().toString(36).slice(2, 7),
         name,
@@ -2900,12 +3019,12 @@ function addVendor() {
         startDate: document.getElementById('fStart').value || null,
         employment: document.getElementById('fEmployment').value,
         nationality: document.getElementById('fNationality').value.trim(),
-        dob: document.getElementById('fDob').value || '',
+        dob,
         address: document.getElementById('fAddress').value.trim(),
         owner: document.getElementById('fOwner').value.trim(),
-        createdAt: Date.now(),
-        status: 'active',          // active | approved | rejected
-        decisionAt: null,
+        createdAt: now,
+        status: ageCheck.code === 'REJECTED' ? 'rejected' : 'active',          // active | approved | rejected
+        decisionAt: ageCheck.code === 'REJECTED' ? now : null,
         ver: 3,
         interview: {
             date:'', interviewer:'', location:'', outcome:'', notes:'',
@@ -2923,12 +3042,12 @@ function addVendor() {
             hrSig:'', supervisorSig:'',
             totalScore: 0, scoredAt: null
         },
-        itemData: {},
+        itemData: { ageVerification: ageCheck },
         driveFolderUrl: '',
         documents: {},
         createdBy: authenticatedUser ? { ...authenticatedUser } : null,
         updatedBy: authenticatedUser ? { ...authenticatedUser } : null,
-        updatedAt: Date.now(),
+        updatedAt: now,
         auditLog: [],
         checks: new Array(TOTAL_ITEMS).fill(false)
     };
@@ -2938,7 +3057,8 @@ function addVendor() {
     step1.forEach((val, i) => v.checks[i] = val);
 
     recordAudit(v, 'created', [
-        { field: 'Driver', before: '', after: v.name }
+        { field: 'Driver', before: '', after: v.name },
+        { field: 'Age verification', before: '', after: ageCheck.label }
     ]);
     vendors.push(v);
     saveStore();
@@ -2952,16 +3072,20 @@ function addVendor() {
 function openCase(id) {
     currentId = id;
     openSteps = new Set();
+    ivTab = 1;
 
     // open the first incomplete step
     const v = getVendor(id);
     let idx = 0, opened = false;
+    let interviewStep = -1;
     STEPS.forEach((step, si) => {
+        if (step.interview) interviewStep = si;
         const slice = v.checks.slice(idx, idx + step.items.length);
         if (!opened && !slice.every(Boolean)) { openSteps.add(si); opened = true; }
         idx += step.items.length;
     });
     if (!opened) openSteps.add(0);
+    if (interviewStep >= 0) openSteps.add(interviewStep);
 
     document.getElementById('dashboardView').classList.remove('active');
     document.getElementById('caseView').classList.add('active');
@@ -3021,8 +3145,32 @@ function renderCase() {
     }
 
     renderAuditPanel(v);
+    renderCaseInterviewPanel(v);
     renderTimeline(v);
     renderTopbar();
+}
+
+function renderCaseInterviewPanel(v) {
+    const panel = document.getElementById('caseInterviewPanel');
+    if (!panel) return;
+    const iv = v.interview || {};
+    const total = calcIvTotal(iv);
+    const auto = autoDecision(total, iv);
+    panel.innerHTML =
+        '<div class="case-interview-block">' +
+            '<div class="case-interview-head">' +
+                '<div>' +
+                    '<div class="case-interview-kicker">Face-to-Face Interview</div>' +
+                    '<h2>Interview workspace</h2>' +
+                    '<p>Record notes, score the interview, confirm document sighting and capture the suitability decision.</p>' +
+                '</div>' +
+                '<div class="case-interview-score">' +
+                    '<span>' + total + '<small>/50</small></span>' +
+                    '<b class="' + auto.cls + '">' + esc(auto.label.split('(')[0].trim()) + '</b>' +
+                '</div>' +
+            '</div>' +
+            renderInterviewPanel(iv) +
+        '</div>';
 }
 
 function renderAuditPanel(v) {
@@ -3581,7 +3729,6 @@ function renderTimeline(v) {
         idx += step.items.length;
 
         const iv = v.interview || {};
-        const interviewHtml = step.interview ? renderInterviewPanel(iv) : '';
 
         return (
             '<section class="step' + (openSteps.has(si) ? ' open' : '') + (complete ? ' completed' : '') + '" data-step="' + (si + 1) + '">' +
@@ -3598,7 +3745,6 @@ function renderTimeline(v) {
                     '</div>' +
                     '<div class="step-body"><div class="step-body-inner">' +
                         '<div class="divider"></div>' +
-                        interviewHtml +
                         '<ul class="check-list">' + itemsHtml + '</ul>' +
                         (step.hint ? '<div class="hint">' + step.hint + '</div>' : '') +
                         (step.warn ? '<div class="warn"><strong>' + step.warn.title + '</strong>' + step.warn.text + '</div>' : '') +
